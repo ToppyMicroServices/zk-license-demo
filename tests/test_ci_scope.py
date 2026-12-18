@@ -12,6 +12,14 @@ from scripts.ci_scope import changed_paths, main, select_scope, test_modules, RO
 
 
 class ScopeTests(unittest.TestCase):
+    def test_storage_drill_is_scoped_to_disposable_data(self):
+        report = select_scope(["operations_drill.py", "docs/operational-readiness.md"])
+        self.assertEqual(report["tests"], "test_operations_drill")
+        self.assertEqual(report["python"], "true")
+        for key in ("browser", "proof", "concurrent", "serial", "js"):
+            self.assertEqual(report[key], "false")
+        self.assertIn("test_operations_drill", select_scope(["request_store.py"])["tests"].split())
+
     def test_documentation_and_beads_do_not_start_checks(self):
         result = select_scope(["README.md", "AGENTS.md", "docs/evidence/log.json",
                                ".beads/issues.jsonl", ".gitignore"])
