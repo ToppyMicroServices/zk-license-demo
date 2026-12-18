@@ -18,6 +18,7 @@ RULES = {
     # Security workflow changes are validated by CodeQL, not demo execution.
     ".github/workflows/codeql.yml": (set(), ()),
     "scripts/ci_scope.py": ({"test_ci_scope"}, ()),
+    "scripts/reviewed_status.py": ({"test_reviewed_status"}, ()),
     "card_signature.py": (ENROLLMENT | {"test_card_signature"}, ()),
     "enrollment_gate.py": (ENROLLMENT, ()),
     "request_store.py": (CORE | {"test_operations_drill"}, ("browser", "proof", "serial", "concurrent")),

@@ -19,6 +19,16 @@ stores the full database history under `refs/dolt/data`; a normal Git push of
 `issues.jsonl` does not do this. Fresh clones use `bd bootstrap` to adopt the
 published database, then `bd dolt pull` before making task updates.
 
+For a status-only Git update, keep the existing public snapshot in place
+and pipe a fresh export into the optional patch preview. Supply only IDs
+already in the public file. Review the notes and closure reasons before
+applying the patch. The tool checks fields and IDs, not the sensitivity of
+the text. It does not write the snapshot, commit anything or sync Dolt.
+
+```bash
+bd export | python3 scripts/reviewed_status.py zkl-0z5
+```
+
 The initial backlog covers Windows validation, repeated performance measurements,
 an optional independent review, the prepared LinkedIn post and public-response
 evaluation. Real-licence and identity integration preparation is tracked
