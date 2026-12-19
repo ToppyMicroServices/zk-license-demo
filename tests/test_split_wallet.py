@@ -1,10 +1,13 @@
 """Real cryptography and separate-process regressions for synthetic custody."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from copy import deepcopy
+from hashlib import sha256
 from pathlib import Path
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -256,6 +259,59 @@ class SplitWalletTests(unittest.TestCase):
         self.assertEqual(self.reissue(), 3)
         self.assertTrue(wallet.verify(self.v, self.r, self.prove())["accepted"])
 
+    def test_public_registry_recovery_requires_the_revocation_checkpoint(self):
+        def snapshot(source, destination):
+            self.assertFalse(destination.exists())
+            with closing(issuer.connect(source, readonly=True)) as src, \
+                    closing(sqlite3.connect(destination)) as dst:
+                src.backup(dst)
+                self.assertEqual(dst.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+
+        def inventory(directory):
+            return {f.name: sha256(f.read_bytes()).digest() for f in directory.glob("*")
+                    if f.is_file()}
+
+        before = self.root / "before.sqlite3"
+        after = self.root / "after.sqlite3"
+        saved_tails = self.root / "saved-tails"
+        snapshot(self.r, before)
+        issuer.revoke_credential(self.i, self.r, self.key, 1)
+        self.new_request()  # The surviving verifier has observed the revocation.
+        with issuer.store(self.v, "verifier") as verifier:
+            known = {k: verifier[k] for k in ("instance", "revision", "digest")}
+        snapshot(self.r, after)
+        original_tails = self.r.parent / "tails"
+        expected = inventory(original_tails)
+        self.assertTrue(expected)
+        shutil.copytree(original_tails, saved_tails)
+
+        # Recover into an empty location, without reading the original again.
+        self.r = self.root / "recovery" / "state.sqlite3"
+        self.r.parent.mkdir()
+        with self.assertRaises(sqlite3.OperationalError):
+            self.new_request()
+        with issuer.store(before, "registry") as stale:
+            with self.assertRaisesRegex(Rejected, "registry_rollback_or_equivocation"):
+                issuer.checkpoint(known.copy(), stale)
+        self.assertFalse(self.r.exists())
+
+        with issuer.store(after, "registry") as current:
+            self.assertTrue(issuer.initial_checkpoint(current) == known)
+        snapshot(after, self.r)
+        with issuer.store(self.r, "registry") as recovered:
+            self.assertTrue(issuer.initial_checkpoint(recovered) == known)
+            required = recovered["keys"][self.key]["rev_reg_def"]["value"]["tailsHash"]
+        # Database integrity alone cannot establish readiness for presentations.
+        restored_tails = self.r.parent / "tails"
+        self.assertFalse(inventory(restored_tails))
+        shutil.copytree(saved_tails, restored_tails)
+        actual = inventory(restored_tails)
+        self.assertTrue(required in actual and actual == expected)
+        with self.assertRaisesRegex(Rejected, "credential_revoked"):
+            self.prove()
+        self.assertEqual(self.reissue(), 2)
+        self.assertTrue(wallet.verify(self.v, self.r, self.prove())["accepted"])
+
     def test_compromised_key_stays_revoked_after_restore(self):
         backup = self.root / "backup.json"
         issuer.backup(self.i, backup)
@@ -308,7 +364,6 @@ class SplitWalletTests(unittest.TestCase):
         with self.assertRaisesRegex(Rejected, "registry_rollback_or_equivocation"):
             self.new_request()
         self.r.unlink()
-        import sqlite3
         with self.assertRaises(sqlite3.OperationalError):
             self.new_request()
         with self.assertRaises(sqlite3.OperationalError):
